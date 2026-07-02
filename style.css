@@ -1,0 +1,49 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+canvas { display: block; }
+
+#hud {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 10;
+}
+
+#crosshair {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 32px; color: rgba(255,255,255,0.8);
+  font-family: monospace; line-height: 1;
+}
+
+#hotbar {
+  position: absolute; bottom: 20px; left: 50%;
+  transform: translateX(-50%);
+  display: flex; gap: 4px;
+}
+
+.slot {
+  width: 48px; height: 48px;
+  border: 3px solid rgba(255,255,255,0.3);
+  background: rgba(0,0,0,0.5);
+  display: flex; align-items: center; justify-content: center;
+  font-family: monospace; font-size: 14px; color: rgba(255,255,255,0.6);
+  pointer-events: auto; cursor: pointer;
+}
+
+.slot.selected {
+  border-color: rgba(255,255,255,0.9);
+  background: rgba(255,255,255,0.15);
+  color: #fff;
+}
+
+#block-overlay {
+  display: none;
+  position: absolute; bottom: 80px; left: 50%;
+  transform: translateX(-50%);
+  color: rgba(255,255,255,0.5);
+  font-family: monospace; font-size: 14px;
+}
+
+#lobby {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  z-index: 100;
+}
