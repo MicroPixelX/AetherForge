@@ -29,8 +29,8 @@ jobs:
         run: |
           npm ci || npm install
           npm run build
-      - name: Add CNAME
-        run: echo "aetherforge.dev" > client/dist/CNAME
+      - name: Ensure no CNAME (serve at github.io URL)
+        run: rm -f client/dist/CNAME
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
