@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { World } from './world.js';
 
 export class Lobby {
-  constructor(onStartGame) {
+  /**
+   * @param onStartGame  async callback called when the user clicks CONTINUE
+   * @param serverClient optional ServerClient to preflight
+   */
+  constructor(onStartGame, serverClient) {
     this.overlay = document.createElement('div');
     this.overlay.id = 'lobby';
     this.onStartGame = onStartGame;
@@ -107,6 +111,14 @@ export class Lobby {
       return btn;
     };
 
+    // Server status
+    const statusEl = document.createElement('div');
+    statusEl.style.cssText = `
+      font-family: monospace; font-size: 14px; color: rgba(180,180,180,0.8);
+      margin-bottom: 8px; pointer-events: none;
+    `;
+    statusEl.textContent = 'Server: checking...';
+
     btnContainer.appendChild(makeBtn('SINGLEPLAYER', () => this.startGame()));
     btnContainer.appendChild(makeBtn('OPTIONS', () => alert('Options coming soon!')));
     btnContainer.appendChild(makeBtn('QUIT GAME', () => window.close()));
@@ -114,11 +126,12 @@ export class Lobby {
     uiLayer.appendChild(title);
     uiLayer.appendChild(subtitle);
     uiLayer.appendChild(splash);
+    uiLayer.appendChild(statusEl);
     uiLayer.appendChild(btnContainer);
 
     // Version text
     const version = document.createElement('div');
-    version.textContent = 'AetherForge v1.0.0';
+    version.textContent = 'AetherForge v0.1.0';
     version.style.cssText = `
       position: absolute; bottom: 20px; left: 20px;
       font-family: monospace; font-size: 12px; color: rgba(255,255,255,0.4);
@@ -126,12 +139,26 @@ export class Lobby {
     `;
     uiLayer.appendChild(version);
 
+    // Check server (non-blocking).
+    if (serverClient) {
+      serverClient.ping().then(h => {
+        statusEl.textContent = `Server: online | seed ${h.seed}`;
+        statusEl.style.color = 'rgba(0,220,100,0.9)';
+      }).catch(() => {
+        statusEl.textContent = 'Server: offline (running locally)';
+        statusEl.style.color = 'rgba(220,180,0,0.9)';
+      });
+    } else {
+      statusEl.textContent = 'Server: offline';
+      statusEl.style.color = 'rgba(220,180,0,0.9)';
+    }
+
     this.overlay.appendChild(uiLayer);
   }
 
-  startGame() {
+  async startGame() {
     this.dispose();
-    this.onStartGame();
+    await this.onStartGame();
   }
 
   dispose() {

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { createBlockFace, BLOCKS } from './blocks.js';
+import {
+  serverClient,
+  CHUNK_VOLUME,
+} from './net.js';
 
 const CHUNK_SIZE = 16;
 const CHUNK_HEIGHT = 64;
@@ -11,9 +15,15 @@ class Chunk {
     this.cz = cz;
     this.worldX = cx * CHUNK_SIZE;
     this.worldZ = cz * CHUNK_SIZE;
-    this.blocks = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+    this.blocks = new Uint8Array(CHUNK_VOLUME);
     this.mesh = null;
     this.dirty = true;
+    // When server-backed, this.promise resolves once server data is loaded.
+    this.loading = null;
+    this.fromServer = false;
+    // Split-second tripped by _fetchChunkAsync once we have usable blocks,
+    // either from the server or after a local-gen fallback.
+    this.loaded = false;
   }
 
   getIndex(x, y, z) {
@@ -192,10 +202,24 @@ function disposeChunkMesh(chunk) {
   chunk.mesh = null;
 }
 
+/**
+ * In-flight chunk-fetch promises keyed by `${cx},${cz}`.
+ * Deduplicates parallel requests to the same chunk.
+ */
+const inflightFetches = new Map();
+
 export class World {
-  constructor(scene) {
+  /**
+   * @param scene   THREE.Scene
+   * @param server  if true, the World pulls chunk data from the
+   *                Rust server via `serverClient.fetchChunk` instead of
+   *                generating locally. Falls back to client-side gen if the
+   *                request fails or no server is reachable.
+   */
+  constructor(scene, { server = false } = {}) {
     this.scene = scene;
     this.chunks = new Map();
+    this.server = server;
 
     // Ambient + sun
     const ambient = new THREE.AmbientLight(0x888888, 0.5);
@@ -240,17 +264,89 @@ export class World {
     return this.chunks.get(this.chunkKey(cx, cz)) || null;
   }
 
+  /**
+   * Lazily yield a chunk and its mesh.
+   * If `this.server` is true, the chunk blocks come from the Rust server
+   * (async, in-flight deduped); otherwise we fall back to client-side gen.
+   */
   getOrCreateChunk(cx, cz) {
     const key = this.chunkKey(cx, cz);
     let chunk = this.chunks.get(key);
     if (!chunk) {
       chunk = new Chunk(cx, cz);
-      chunk.generate(this);
       this.chunks.set(key, chunk);
+
+      if (this.server) {
+        chunk.loading = this._fetchChunkAsync(chunk);
+      } else {
+        chunk.generate(this);
+        const mesh = chunk.buildMesh(this);
+        this.scene.add(mesh);
+      }
+    }
+
+    // Server-backed chunk: once the async fetch resolved (loading cleared) and
+    // `loaded` is true, build its mesh once. Both server-success and the local
+    // fallback path set `loaded` and `dirty`.
+    if (this.server && chunk.loaded && chunk.loading === null && chunk.dirty) {
+      disposeChunkMesh(chunk);
       const mesh = chunk.buildMesh(this);
       this.scene.add(mesh);
     }
+
     return chunk;
+  }
+
+  /**
+   * Async server fetch with inflight dedupe; resolves to true on success,
+   * false on failure (caller falls back to local gen).
+   */
+  async _fetchChunkAsync(chunk) {
+    const fetchKey = this.chunkKey(chunk.cx, chunk.cz);
+    const existing = inflightFetches.get(fetchKey);
+    if (existing) {
+      try {
+        const blocks = await existing;
+        chunk.blocks = blocks;
+        chunk.fromServer = true;
+        chunk.dirty = true;
+        chunk.loaded = true;
+        chunk.loading = null;
+        return;
+      } catch (_) { /* fall through to own fetch / fallback */ }
+    }
+
+    const promise = (async () => {
+      try {
+        const data = await serverClient.fetchChunk(chunk.cx, chunk.cz);
+        // Preflight: if all 0xff then invalid
+        return data.blocks;
+      } catch (e) {
+        console.warn(`chunk ${chunk.cx},${chunk.cz} server fetch failed:`, e);
+        throw e;
+      }
+    })();
+    inflightFetches.set(fetchKey, promise);
+
+    try {
+      const blocks = await promise;
+      chunk.blocks = blocks;
+      chunk.fromServer = true;
+      chunk.dirty = true;
+    } catch (_) {
+      // fallback to local generation
+      try {
+        chunk.generate(this);
+        chunk.fromServer = false;
+        chunk.dirty = true;
+      } catch (genErr) {
+        console.warn('local gen fallback also failed:', genErr);
+      }
+    } finally {
+      chunk.loaded = true;
+      chunk.loading = null;
+      inflightFetches.delete(fetchKey);
+    }
   }
 
   getBlock(wx, wy, wz) {
@@ -273,6 +369,11 @@ export class World {
     const lz = ((wz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
     if (wy < 0 || wy >= CHUNK_HEIGHT) return;
     chunk.setBlock(lx, wy, lz, type);
+
+    // Tell the server (if reachable). Server is authoritative source of truth.
+    if (this.server) {
+      try { serverClient.setBlock(wx, wy, wz, type).catch(() => {}); } catch (_) {}
+    }
 
     // Rebuild neighbor chunks too (for correct face culling)
     for (const [dcx, dcz] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {

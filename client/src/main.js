@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Lobby } from './lobby.js';
 import { World } from './world.js';
 import { Player } from './player.js';
+import { serverClient } from './net.js';
 
 class Game {
   constructor() {
@@ -18,11 +19,20 @@ class Game {
   }
 
   showLobby() {
-    this.lobby = new Lobby(() => this.startGame());
+    this.lobby = new Lobby(() => this.startGame(), serverClient);
     this.lobby.animate();
   }
 
-  startGame() {
+  async startGame() {
+    let useServer = false;
+    try {
+      const h = await serverClient.ping();
+      console.log('server health:', h);
+      useServer = true;
+    } catch (e) {
+      console.log('no server reachable, running offline:', e);
+    }
+
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -35,7 +45,7 @@ class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
 
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, { server: useServer });
     this.player = new Player(this.camera, this.world, this.renderer.domElement);
     this.clock = new THREE.Clock();
 
